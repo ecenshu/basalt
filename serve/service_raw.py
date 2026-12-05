@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Iterator
 
-from serve.engine.errors import EngineDied, EngineError, EngineSilent, KvRoomRefused
+from serve.engine.errors import EngineDied, EngineError, EngineSilent, KvPoolExhausted, KvRoomRefused
 from serve.prompt import PromptText
 from serve.util.text import Detokenizer, StopMatcher, stop_strings
 from serve.service_core import (KEEPALIVE_S, KV_GROW_ERR, QUEUE_BEAT_S, RATE_SAMPLES, done_line, pass_effective,
@@ -200,7 +200,7 @@ class ServiceRaw:
                             if run_last.get("finish") == "room":
                                 kv_refused = "grow"
                                 print(f"[server] error: engine reported {KV_GROW_ERR}", flush=True)
-                                raise EngineError(KV_GROW_ERR)
+                                raise KvPoolExhausted(KV_GROW_ERR)
                             raise EngineError("the engine ended the request itself (the grammar allowed no token?)")
                         if reused0 is None and isinstance(run_last, dict) and run_last is not engine_last0 \
                                 and run_last.get("reused") is not None:
