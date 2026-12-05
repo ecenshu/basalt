@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Iterator
 
-from serve.engine.errors import EngineDied, EngineError, EngineSilent, KvRoomRefused
+from serve.engine.errors import EngineDied, EngineError, EngineSilent, KvPoolExhausted, KvRoomRefused
 from serve.api.grammar import GPROMPT_KEY, REQUEST_KEY as GRAMMAR_KEY
 from serve.frontend import Event, OutputParser, ends_in_a_quote, forced_call
 from serve.prompt import CLIP_KEY, CTX_SLACK, REPLY_KEY, PromptText
@@ -609,12 +609,13 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                         )
                         if isinstance(run_last, dict) and run_last is not engine_last0 and run_last.get("finish") in ("error", "room"):
                             finish = "error"          # the engine ended the request itself
-                            if run_last.get("finish") == "room":
+                            room = run_last.get("finish") == "room"
+                            if room:
                                 kv_refused = "grow"
-                            err = (KV_GROW_ERR if run_last.get("finish") == "room" else
+                            err = (KV_GROW_ERR if room else
                                    "the grammar allowed no token to continue the reply; the engine log has the state")
                             print(f"[server] error: engine reported {err}", flush=True)
-                            raise EngineError(err)
+                            raise (KvPoolExhausted if room else EngineError)(err)
                         if reused0 is None and isinstance(run_last, dict) and run_last is not engine_last0 \
                                 and run_last.get("reused") is not None:
                             reused0 = min(int(run_last["reused"]), len(ids))    # later passes extend this reply

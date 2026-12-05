@@ -15,7 +15,8 @@ from serve.api.responses import error_body as responses_error_body
 from serve import ROOT
 from serve.api.documents import sources as document_sources
 from serve.engine.errors import (ClientGone, EngineDied, EngineError, EngineStarting, EngineStuck, GpuBusy, ModelBusy,
-                                 ModelUnavailable, QueueFull, QueueTimeout, ServerPaused, ServerStarting)
+                                 KvPoolExhausted, ModelUnavailable, QueueFull, QueueTimeout, ServerPaused,
+                                 ServerStarting)
 from serve.security import (frame_ancestors, host_allowed, key_matches, may_edit, origin_allowed, page_origin,
                             peer_of, remote_reason)
 from serve.live import AnswerNowRefused
@@ -801,6 +802,11 @@ def make_handler(target: Service | Router, surface=None, web_port=None, api_scri
                                                        "code": "unknown_url", "message": f"Invalid URL (POST {path})"}})
                         else:
                             self._json(404, {"error": {"message": "not found"}})
+            except KvPoolExhausted as e:                     # the KV pool ran out: a 503 with Retry-After, the conversation is kept
+                if path == "/v1/responses":
+                    self._json(503, responses_error_body(str(e), "server_error", code="server_error"), {"Retry-After": str(RETRY_AFTER_S)})
+                else:
+                    self._json(503, {"error": {"type": "server_error", "message": str(e)}}, {"Retry-After": str(RETRY_AFTER_S)})
             except EngineError as e:                         # the engine failed: not the request's fault
                 if path == "/v1/responses":
                     self._json(500, responses_error_body(str(e), "server_error", code="server_error"))

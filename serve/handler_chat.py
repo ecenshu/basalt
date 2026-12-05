@@ -9,7 +9,7 @@ from contextlib import closing
 from serve.api import responses as responses_api
 from serve.api.responses import error_body as responses_error_body
 from serve.api.anthropic import anthropic_collect, anthropic_events
-from serve.engine.errors import EngineDied, EngineError, EngineStarting, EngineStuck, GpuBusy, ModelBusy
+from serve.engine.errors import EngineDied, EngineError, EngineStarting, EngineStuck, GpuBusy, KvPoolExhausted, ModelBusy
 from serve.api.grammar import REQUEST_KEY as GRAMMAR_KEY
 from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY, checked as checked_bias
 from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, checked as checked_logprobs
@@ -19,6 +19,7 @@ from serve.api.openai import checked_n, checked_return_progress, checked_stream_
 from serve.api.responses import ResponsesError
 from serve.prompt import ContextOverflow, primed
 from serve.service import _debug_req
+from serve.startup import RETRY_AFTER_S
 from serve.api.structured import anthropic_format, check_format
 from serve.util.text import stop_strings
 from serve.handler_body import _checked_max_tokens, _clean_log_token
@@ -129,6 +130,8 @@ class ChatRoutes:
             except EngineDied as e:
                 return self._json(503, responses_error_body(self._died(e), "server_error",
                                                             code="server_error"))
+            except KvPoolExhausted as e:                 # the KV pool ran out: a 503 with Retry-After
+                return self._json(503, responses_error_body(str(e), "server_error", code="server_error"), {"Retry-After": str(RETRY_AFTER_S)})
             except EngineError as e:                     # the engine failed
                 return self._json(500, responses_error_body(str(e), "server_error", code="server_error"))
             except ValueError as e:                      # the engine refused the request
