@@ -43,6 +43,15 @@ class GrammarEndEngine(MockEngine):
         self.last = {"generated": 3, "prompt_tokens": len(ids), "prompt_ms": 1.0, "decode_ms": 1.0, "finish": "error"}
 
 
+class RoomEndEngine(MockEngine):
+    """A reply the engine ends with finish "room": the KV pool had no room for it to grow, and the conversation is kept."""
+    last = None
+
+    def generate(self, ids, max_new, sampling, cancel, embeddings=None, session=None):
+        yield from self.tok.encode("ok")
+        self.last = {"generated": 2, "prompt_tokens": len(ids), "prompt_ms": 1.0, "decode_ms": 1.0, "finish": "room"}
+
+
 class EngineErrStatus(unittest.TestCase):
     def test_request_err_classifies_the_text(self):
         self.assertIsInstance(request_err(FAILED), EngineError)
@@ -87,6 +96,27 @@ class EngineErrStatus(unittest.TestCase):
         for path, code, text in self.serve_statuses(tok, GrammarEndEngine(tok, "xy", max_context=CTX)):
             self.assertEqual(code, 500, (path, text))
             self.assertIn("grammar allowed no token", text, path)
+
+    def test_a_reply_the_engine_ends_for_room_is_a_503_with_retry_after(self):
+        tok = ByteTokenizer()
+        eng = RoomEndEngine(tok, "xy", max_context=CTX)
+        svc = Service(eng, tok, ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
+        httpd = serve(svc, port=0)
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        try:
+            for path, body in BODIES:
+                req = urllib.request.Request(base + path, data=json.dumps({"model": "basalt", **body}).encode(),
+                                             headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        self.fail((path, "a room refusal must not be a 200"))
+                except urllib.error.HTTPError as e:
+                    self.assertEqual(e.code, 503, path)
+                    self.assertEqual(e.getheader("Retry-After"), "5", path)
+                    self.assertIn("KV pool had no room", e.read().decode(), path)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
 
     def test_a_request_error_is_a_400(self):
         for path, code, text in self.statuses(REFUSED):
