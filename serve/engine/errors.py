@@ -59,6 +59,11 @@ class EngineError(ValueError):
     request's fault. A ValueError, so every path that ends a request on the engine's ERR line still does."""
 
 
+class KvPoolExhausted(EngineError):
+    """The KV pool had no room for a running conversation to grow while every running request waited for room (a 503
+    with Retry-After): the conversation stays cached, so asking again continues it."""
+
+
 class ClientGone(Exception):
     """The client left while its request waited for its model's turn."""
 

@@ -23,7 +23,7 @@ from serve import ROOT
 from serve.api.anthropic import anthropic_collect, anthropic_events
 from serve.api.documents import sources as document_sources
 from serve.engine.errors import (ClientGone, EngineDied, EngineError, EngineStarting, EngineStuck, GpuBusy, ModelBusy,
-                                 ModelUnavailable, ServerStarting)
+                                 KvPoolExhausted, ModelUnavailable, ServerStarting)
 from serve.engine.process import WakeEvent
 from serve.api.grammar import REQUEST_KEY as GRAMMAR_KEY
 from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY, checked as checked_bias
@@ -872,6 +872,11 @@ def make_handler(target: Service | Router):
                                                        "code": "unknown_url", "message": f"Invalid URL (POST {path})"}})
                         else:
                             self._json(404, {"error": {"message": "not found"}})
+            except KvPoolExhausted as e:                     # the KV pool ran out: a 503 with Retry-After, the conversation is kept
+                if path == "/v1/responses":
+                    self._json(503, responses_error_body(str(e), "server_error", code="server_error"), {"Retry-After": str(RETRY_AFTER_S)})
+                else:
+                    self._json(503, {"error": {"type": "server_error", "message": str(e)}}, {"Retry-After": str(RETRY_AFTER_S)})
             except EngineError as e:                         # the engine failed: not the request's fault
                 if path == "/v1/responses":
                     self._json(500, responses_error_body(str(e), "server_error", code="server_error"))
@@ -1149,6 +1154,8 @@ def make_handler(target: Service | Router):
                 except EngineDied as e:
                     return self._json(503, responses_error_body(self._died(e), "server_error",
                                                                 code="server_error"))
+                except KvPoolExhausted as e:                 # the KV pool ran out: a 503 with Retry-After
+                    return self._json(503, responses_error_body(str(e), "server_error", code="server_error"), {"Retry-After": str(RETRY_AFTER_S)})
                 except EngineError as e:                     # the engine failed
                     return self._json(500, responses_error_body(str(e), "server_error", code="server_error"))
                 except ValueError as e:                      # the engine refused the request
