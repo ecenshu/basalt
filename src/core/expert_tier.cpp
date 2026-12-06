@@ -1242,15 +1242,15 @@ void ExpertTier::issue(int layer, int pieces) {
 }
 
 void ExpertTier::issue_after(int layer, cudaEvent_t ev) {
-    bool main = false, far = false;
+    bool main = false, peer = false;   // not `far`: the Windows SDK defines that to nothing
     for (const Queued& q : queue_) main = main || q.p.layer == layer;
-    for (const PeerMove& m : peer_moves_) far = far || (m.layer == layer && m.in_off < m.bytes);
-    if (!main && !far) return;
+    for (const PeerMove& m : peer_moves_) peer = peer || (m.layer == layer && m.in_off < m.bytes);
+    if (!main && !peer) return;
     cudaStreamWaitEvent(copy_stream_, ev, 0);
     cudaStreamWaitEvent(out_stream_, ev, 0);
-    if (far) peer_for(layer)->copies_after(ev);
+    if (peer) peer_for(layer)->copies_after(ev);
     gap_marked_ = false;
-    if (far) issue_peer(layer, 0);
+    if (peer) issue_peer(layer, 0);
     if (!main) return;
     issue(layer, 0);
 }
@@ -1288,7 +1288,7 @@ int ExpertTier::fetch_impl(int layer, Lookup& lk, const Use* use, const int* sta
     core::PeerExperts* pc = peer_for(layer);   // this layer's second card: it computes the experts it fetches
     const double link0 = (size_t) layer < rates_.size() ? rates_[(size_t) layer].link0 : 1.0;
     const double link1 = (size_t) layer < rates_.size() ? rates_[(size_t) layer].link1 : 1.0;
-    int far = pc ? std::min(core::policy::adaptive_peer_bus_count(left, link0, link1), pc->scratch_free()) : 0;
+    int far_n = pc ? std::min(core::policy::adaptive_peer_bus_count(left, link0, link1), pc->scratch_free()) : 0;
     const uint64_t bytes = s_.layers[(size_t) layer].blob_bytes;
     // Pick eligible RAM misses to fetch over PCIe. When per-expert token counts are available (speculative/batch
     // decode window), prioritize experts shared by more tokens so one PCIe transfer serves all of them on the GPU
@@ -1327,14 +1327,14 @@ int ExpertTier::fetch_impl(int layer, Lookup& lk, const Use* use, const int* sta
         const int i = order[idx];
         --left;
         const bool admit = !use_scratch || earns_slot(i);
-        if (far > 0) {
+        if (far_n > 0) {
             if (admit) {
                 const int32_t slot = claim(layer, lk.experts[i], lk.host[i], copy_stream_, false, false, /*later=*/true);
                 if (slot < 0 && !use_scratch) continue;
             }
             lk.peer[i] = pc->fetch(lk.experts[i], lk.host[i], bytes);
             if (!lk.peer[i]) continue;
-            --far;
+            --far_n;
             ++far_started;
         } else {
             int32_t slot = -1;

@@ -76,7 +76,7 @@ union Smem<KvKind::F16> {
         KvTile t1;
         __half band[kBand][kBandLd];
         float gx[kWarps][16][kGLd];
-    } near;
+    } win;   // near tiles within kExtent and their bias band; not `near`: the Windows SDK defines that to nothing
 };
 
 void check(const char* what) {
@@ -459,21 +459,21 @@ __global__ void __launch_bounds__(kThreads, 1) attn_prompt_kernel(const AttnProm
     }
     const int bt = tid / 24, bb = (tid % 24) * 4;
     static_assert(kThreads == kRel * 24 && kBand == 24 * 4, "band tile thread map");
-    const auto far = [&](int64_t k0) { return q0 - k0 - (kKeys - 1) >= kExtent; };
+    const auto is_far = [&](int64_t k0) { return q0 - k0 - (kKeys - 1) >= kExtent; };
 
     __half (*band)[kBandLd] = [&]() -> __half (*)[kBandLd] {
-        if constexpr (K == KvKind::F16) return sm.near.band;
+        if constexpr (K == KvKind::F16) return sm.win.band;
         else return sm.near_q.band;
     }();
     float (*gx)[kGLd] = [&]() -> float (*)[kGLd] {
-        if constexpr (K == KvKind::F16) return sm.near.gx[w];
+        if constexpr (K == KvKind::F16) return sm.win.gx[w];
         else return sm.near_q.gx[w];
     }();
 
     int cur = 0;
     if (k_first <= hi) {
         if constexpr (K == KvKind::F16)
-            load_tile_f16(a, sm.near.t0, kvh, k_first, lo, hi, tid, cap_pow2, chunk_pow2);
+            load_tile_f16(a, sm.win.t0, kvh, k_first, lo, hi, tid, cap_pow2, chunk_pow2);
         else
             load_raw_tile<K>(a, sm.near_q.raw[0], kvh, k_first, lo, hi, tid, cap_pow2, chunk_pow2);
         asm volatile("cp.async.commit_group;\n" ::: "memory");
@@ -482,12 +482,12 @@ __global__ void __launch_bounds__(kThreads, 1) attn_prompt_kernel(const AttnProm
         const bool has_next = k0 + kKeys <= hi;
         if (has_next) {
             if constexpr (K == KvKind::F16)
-                load_tile_f16(a, cur ? sm.near.t0 : sm.near.t1, kvh, k0 + kKeys, lo, hi, tid, cap_pow2, chunk_pow2);
+                load_tile_f16(a, cur ? sm.win.t0 : sm.win.t1, kvh, k0 + kKeys, lo, hi, tid, cap_pow2, chunk_pow2);
             else
                 load_raw_tile<K>(a, sm.near_q.raw[cur ^ 1], kvh, k0 + kKeys, lo, hi, tid, cap_pow2, chunk_pow2);
             asm volatile("cp.async.commit_group;\n" ::: "memory");
         }
-        if (!far(k0)) {
+        if (!is_far(k0)) {
             const int64_t d0 = q0 - k0 - (kKeys - 1) + bb;
             const float* row = a.rel_table + (size_t) bt * kExtent;
 #pragma unroll
@@ -504,7 +504,7 @@ __global__ void __launch_bounds__(kThreads, 1) attn_prompt_kernel(const AttnProm
             __syncthreads();
         }
         const KvTile& kt = [&]() -> const KvTile& {
-            if constexpr (K == KvKind::F16) return cur ? sm.near.t1 : sm.near.t0;
+            if constexpr (K == KvKind::F16) return cur ? sm.win.t1 : sm.win.t0;
             else return sm.near_q.kt;
         }();
 
