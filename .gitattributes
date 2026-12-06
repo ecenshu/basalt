@@ -3,3 +3,5 @@ tests/data/native_experts/** -text
 # the run files are checked byte for byte (tools/check_benchmarks.py), so they stay LF on every checkout
 docs/community/preset.json text eol=lf
 docs/community/runs/**/*.json text eol=lf
+# the shell scripts run under bash, which cannot execute CRLF, so they stay LF on every checkout
+*.sh text eol=lf
